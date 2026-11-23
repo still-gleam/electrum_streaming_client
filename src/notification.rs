@@ -76,9 +76,54 @@ pub type UnknownNotification = RawNotification;
 /// A notification indicating the current best block header on the chain tip.
 ///
 /// Corresponds to the `"blockchain.headers.subscribe"` Electrum notification method.
-#[derive(Debug, Clone, serde::Deserialize)]
+///
+/// Wire-shape note (ISS-001 fix, 2026-11-23): three params shapes occur in the wild:
+/// - standard Electrum: a one-element sequence `[{"hex":..., "height":N}]`
+/// - Frigate 1.4.1: an object `{"header": {"hex":..., "height":N}}`
+/// - legacy object: `{"param_0": {"hex":..., "height":N}}`
+/// All three must deserialize; an unparseable shape must NOT kill the connection
+/// (see also: notification parse errors are isolated in the IO loop).
+#[derive(Debug, Clone)]
 pub struct HeaderNotification {
     param_0: response::HeadersSubscribeResp,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(untagged)]
+enum HeaderNotificationParams {
+    /// Frigate 1.4.1: params is an object with a `header` key.
+    Frigate {
+        header: response::HeadersSubscribeResp,
+    },
+    /// Legacy/esc-original shape: params is an object keyed `param_0`.
+    Legacy {
+        param_0: response::HeadersSubscribeResp,
+    },
+    /// Standard Electrum: params is a one-element sequence. Deserialized through a
+    /// single-field wrapper so serde's struct-from-seq mechanics apply — the same
+    /// mechanics as the original `HeaderNotification { param_0: _ }` derive, which
+    /// accepted `[{"hex":...,"height":N}]` by binding element 0 to `param_0`.
+    Seq(SeqWrapper),
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+struct SeqWrapper {
+    param_0: response::HeadersSubscribeResp,
+}
+
+impl<'de> serde::Deserialize<'de> for HeaderNotification {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        match HeaderNotificationParams::deserialize(deserializer)? {
+            HeaderNotificationParams::Seq(wrapper) => Ok(Self {
+                param_0: wrapper.param_0,
+            }),
+            HeaderNotificationParams::Frigate { header: resp }
+            | HeaderNotificationParams::Legacy { param_0: resp } => Ok(Self { param_0: resp }),
+        }
+    }
 }
 
 impl HeaderNotification {
@@ -92,6 +137,7 @@ impl HeaderNotification {
         &self.param_0.header
     }
 }
+
 /// A notification indicating a change in the status of a specific script hash.
 ///
 /// Corresponds to the `"blockchain.scripthash.subscribe"` Electrum notification method.
