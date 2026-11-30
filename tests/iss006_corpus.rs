@@ -13,6 +13,12 @@
 //! ARM B encodes the TARGET behavior spec (named-object frames must deserialize);
 //! these are #[ignore]d until the implementation card lands the fix (owner design
 //! ruling pending: skip-as-unknown was rejected, final semantics undecided).
+//!
+//! dsh-review fixes (2026-11-30): file gated on the `frigate` feature (SP variants
+//! are cfg-gated upstream); the duplicated ARM B header test removed (the captured
+//! params-object header frame already parses on this ISS-001-patched branch — the
+//! ARM A test pins it); ARM B scripthash assertion strengthened to field level.
+#![cfg(feature = "frigate")]
 
 use electrum_streaming_client::notification::Notification;
 use electrum_streaming_client::protocol::RawIncoming;
@@ -121,14 +127,17 @@ fn arma_scripthash_seq_control_parses() {
 #[ignore = "ISS-006 ARM B: enabled by the implementation card once the owner's design ruling lands"]
 fn armb_scripthash_named_object_parses_after_fix() {
     let n = classify(F4_SCRIPTHASH_NAMED_OBJECT).expect("named object must parse after fix");
-    assert!(matches!(n, Notification::ScriptHash(_)));
-}
-
-#[test]
-#[ignore = "ISS-006 ARM B: enabled by the implementation card once the owner's design ruling lands"]
-fn armb_header_params_object_parses_after_fix() {
-    let n = classify(F3_HEADER_PARAMS_OBJECT).expect("header object must parse after fix");
-    assert!(matches!(n, Notification::Header(_)));
+    match n {
+        Notification::ScriptHash(sh) => {
+            assert_eq!(
+                sh.script_hash().to_string(),
+                "e0a5b3d347536e18579df8e7fa02a4ba00098d306a7d504440f78108638dcd0c"
+            );
+            assert_eq!(sh.script_status().map(|s| s.to_string()),
+                       Some("f35290a17d0b2c1c4d1f2f4fd0be2f5ef3ea4a04a9db2bcbcc3ee77c194cafe2".to_string()));
+        }
+        other => panic!("wrong variant: {other:?}"),
+    }
 }
 
 #[test]
