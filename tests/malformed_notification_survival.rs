@@ -12,8 +12,7 @@ use electrum_streaming_client::notification::Notification;
 use electrum_streaming_client::{BlockingClient, Event, RawIncoming, RequestTracker};
 
 // Real regtest header mined on the dana test rig (height 2715) — same fixture as
-// tests/header_notification_shapes.rs.
-const GOOD_HEADER_HEX: &str = "00000020fcd7f7e380fd5fb5bfe1bcee32a35b9da783cb911cca22d2229955fe37862d0d080dfa886ecc24a75f1ad2f87b5e675e77661327fb54ec010998a8866ccc024cbc70046bffff7f2002000000";
+// tests/header_notification_shapes.rs; embedded verbatim in GOOD_LINE below.
 const HEIGHT: u32 = 2715;
 
 // Known method, unparseable params (unknown key — fails HeaderNotification deserialization).
@@ -49,7 +48,13 @@ fn connection_survives_a_malformed_notification() {
     );
 
     // The malformed payload was skipped (no event surfaced for it) and the valid
-    // notification that followed was still delivered.
+    // notification that followed was still delivered — exactly one event total
+    // (dsh review nit: pins that the skipped frame surfaces nothing, of any kind).
+    assert_eq!(
+        delivered.len(),
+        1,
+        "expected exactly one event (the valid header) after the malformed frame"
+    );
     let headers: Vec<u32> = delivered
         .iter()
         .filter_map(|event| match event {
