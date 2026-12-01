@@ -141,10 +141,69 @@ impl HeaderNotification {
 /// A notification indicating a change in the status of a specific script hash.
 ///
 /// Corresponds to the `"blockchain.scripthash.subscribe"` Electrum notification method.
-#[derive(Debug, Clone, serde::Deserialize)]
+///
+/// Wire-shape note (ISS-007, owner design ruling 2026-11-30): three params shapes
+/// occur in the wild (full back-compat, ISS-001 precedent):
+/// - Frigate 1.4.1: a named object `{"scripthash":…,"status":…}`, where `status` may
+///   be missing or null
+/// - standard Electrum: a two-element sequence `["scripthash", "status"]`
+/// - legacy object: `{"param_0":…,"param_1":…}`
+///
+/// All three must deserialize; a shape that still fails is handled by the typed
+/// tolerance in `RequestTracker::handle_incoming` (loud skip, never fatal).
+#[derive(Debug, Clone)]
 pub struct ScriptHashNotification {
     param_0: ElectrumScriptHash,
     param_1: Option<ElectrumScriptStatus>,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(untagged)]
+enum ScriptHashNotificationParams {
+    /// Frigate 1.4.1: params is a named object with `scripthash` and an optional
+    /// `status` key.
+    Frigate {
+        scripthash: ElectrumScriptHash,
+        status: Option<ElectrumScriptStatus>,
+    },
+    /// Legacy/esc-original shape: params is an object keyed `param_0`/`param_1`.
+    Legacy {
+        param_0: ElectrumScriptHash,
+        param_1: Option<ElectrumScriptStatus>,
+    },
+    /// Standard Electrum: params is a two-element sequence. Deserialized through a
+    /// two-field wrapper so serde's struct-from-seq mechanics apply — the same
+    /// mechanics as the original `ScriptHashNotification` derive, which accepted
+    /// `["scripthash", "status"]` by binding element 0/1 to `param_0`/`param_1`.
+    Seq(ScriptHashSeqWrapper),
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+struct ScriptHashSeqWrapper {
+    param_0: ElectrumScriptHash,
+    param_1: Option<ElectrumScriptStatus>,
+}
+
+impl<'de> serde::Deserialize<'de> for ScriptHashNotification {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        match ScriptHashNotificationParams::deserialize(deserializer)? {
+            ScriptHashNotificationParams::Frigate { scripthash, status }
+            | ScriptHashNotificationParams::Legacy {
+                param_0: scripthash,
+                param_1: status,
+            }
+            | ScriptHashNotificationParams::Seq(ScriptHashSeqWrapper {
+                param_0: scripthash,
+                param_1: status,
+            }) => Ok(Self {
+                param_0: scripthash,
+                param_1: status,
+            }),
+        }
+    }
 }
 
 impl ScriptHashNotification {

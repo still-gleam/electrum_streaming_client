@@ -8,11 +8,15 @@
 //! `blockchain.scripthash.*` methods returned stub data and never pushed in any
 //! reproduced flow).
 //!
-//! ARM A asserts the behavior of the CURRENT (unpatched-for-ISS-006) deserializer:
-//! these tests pass today and pin the defect surface.
-//! ARM B encodes the TARGET behavior spec (named-object frames must deserialize);
-//! these are #[ignore]d until the implementation card lands the fix (owner design
-//! ruling pending: skip-as-unknown was rejected, final semantics undecided).
+//! ARM A asserted the behavior of the pre-ISS-007 deserializer and pinned the defect
+//! surface; with the typed-tolerance fix (card t_702f40ed, owner design ruling
+//! 2026-11-30) landed, the named-object-fails pin is RETIRED — its red-state evidence
+//! lives in this branch's history (tests failed with `missing field param_0` on the
+//! pre-fix base) and in the standalone probe crate pinned to esc@01a6d42
+//! (/tmp/iss006-deser-probe on the code host).
+//! ARM B encodes the TARGET behavior spec per the ruling: named-object frames (incl.
+//! missing-or-null status) must deserialize; a still-unparsable notification is
+//! skipped LOUDLY (warn with raw payload + counter) while the connection survives.
 //!
 //! dsh-review fixes (2026-11-30): file gated on the `frigate` feature (SP variants
 //! are cfg-gated upstream); the duplicated ARM B header test removed (the captured
@@ -51,7 +55,9 @@ fn classify(raw: &str) -> Result<Notification, String> {
     let value: serde_json::Value = serde_json::from_str(raw).expect("corpus frame is valid json");
     match serde_json::from_value::<RawIncoming>(value) {
         Err(e) => Err(format!("RawIncoming classification failed: {e}")),
-        Ok(RawIncoming::Response(_)) => Err("frame classified as a response, not a notification".into()),
+        Ok(RawIncoming::Response(_)) => {
+            Err("frame classified as a response, not a notification".into())
+        }
         Ok(RawIncoming::Notification(rn)) => {
             Notification::new(&rn).map_err(|e| format!("deserialize failed: {e}"))
         }
@@ -92,14 +98,6 @@ fn arma_header_params_object_on_iss001_patched_branch_parses() {
 }
 
 #[test]
-fn arma_scripthash_named_object_fails_on_unpatched() {
-    // The parallel-diagnosis hypothesis frame: fails the same way at the
-    // deserializer level. NOT yet observed on the wire (see module docs).
-    let err = classify(F4_SCRIPTHASH_NAMED_OBJECT).unwrap_err();
-    assert!(err.contains("missing field `param_0`"), "got: {err}");
-}
-
-#[test]
 fn arma_header_seq_control_parses() {
     let n = classify(F5_HEADER_SEQ).expect("standard header seq must parse");
     assert!(matches!(n, Notification::Header(_)));
@@ -124,7 +122,6 @@ fn arma_scripthash_seq_control_parses() {
 // named-object expectations below are encoded but not yet asserted in CI.
 
 #[test]
-#[ignore = "ISS-006 ARM B: enabled by the implementation card once the owner's design ruling lands"]
 fn armb_scripthash_named_object_parses_after_fix() {
     let n = classify(F4_SCRIPTHASH_NAMED_OBJECT).expect("named object must parse after fix");
     match n {
@@ -133,17 +130,37 @@ fn armb_scripthash_named_object_parses_after_fix() {
                 sh.script_hash().to_string(),
                 "e0a5b3d347536e18579df8e7fa02a4ba00098d306a7d504440f78108638dcd0c"
             );
-            assert_eq!(sh.script_status().map(|s| s.to_string()),
-                       Some("f35290a17d0b2c1c4d1f2f4fd0be2f5ef3ea4a04a9db2bcbcc3ee77c194cafe2".to_string()));
+            assert_eq!(
+                sh.script_status().map(|s| s.to_string()),
+                Some(
+                    "f35290a17d0b2c1c4d1f2f4fd0be2f5ef3ea4a04a9db2bcbcc3ee77c194cafe2".to_string()
+                )
+            );
         }
         other => panic!("wrong variant: {other:?}"),
     }
 }
 
+// ==== malformed-frame expectation, ENCODED per the owner ruling (2026-11-30) ====
+// A notification that still fails to parse is NOT swallowed into
+// Notification::Unknown silently: the connection survives, a warn line carries the
+// raw payload, and the occurrence is counted. Full client-level coverage (read loop
+// survival + warn capture) lives in tests/iss007_typed_tolerance.rs.
+
 #[test]
-#[ignore = "ISS-006 ARM B: TODO pending owner ruling on malformed-frame semantics"]
-fn armb_malformed_frame_expectation_todo() {
-    // A genuinely malformed frame (truncated JSON / wrong method shape) — the
-    // expected behavior (skip+log vs typed error) is undecided; encode here.
-    unreachable!("pending owner design ruling — see card t_6b8428ea comment");
+fn armb_malformed_scripthash_frame_is_skipped_loudly_not_fatal() {
+    use electrum_streaming_client::RequestTracker;
+
+    let raw = serde_json::from_str::<RawIncoming>(
+        r#"{"jsonrpc":"2.0","method":"blockchain.scripthash.subscribe","params":{"bogus":1}}"#,
+    )
+    .expect("wire line is valid JSON");
+
+    let mut tracker = RequestTracker::new();
+    let outcome = tracker.handle_incoming(raw);
+    assert!(
+        matches!(outcome, Ok(None)),
+        "malformed frame must be skipped, not fatal: {outcome:?}"
+    );
+    assert_eq!(tracker.unparsed_notification_count(), 1, "must be counted");
 }

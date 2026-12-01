@@ -61,6 +61,10 @@ impl Event {
 #[derive(Debug)]
 pub struct RequestTracker {
     pending: HashMap<u32, PendingRequest>,
+    /// Count of server notifications that failed to deserialize and were skipped
+    /// (see [`RequestTracker::handle_incoming`]). A rising counter is the visible
+    /// trace of protocol drift — the loudness deliverable of the ISS-007 ruling.
+    unparsed_notifications: u64,
 }
 
 impl Default for RequestTracker {
@@ -74,12 +78,23 @@ impl RequestTracker {
     pub fn new() -> Self {
         Self {
             pending: HashMap::new(),
+            unparsed_notifications: 0,
         }
     }
 
     /// Clears all pending requests.
     pub fn clear(&mut self) {
         self.pending.clear();
+    }
+
+    /// Returns the number of server notifications that failed to deserialize and were
+    /// skipped while keeping the connection alive.
+    ///
+    /// Deliberately loud (ISS-007 owner ruling): a notification the client cannot
+    /// parse is protocol drift in the making — it is warn-logged with its raw payload
+    /// AND counted here, never silently dropped.
+    pub fn unparsed_notification_count(&self) -> u64 {
+        self.unparsed_notifications
     }
 
     /// Returns an iterator over all pending requests that have been registered with
@@ -141,16 +156,27 @@ impl RequestTracker {
         incoming: RawIncoming,
     ) -> Result<Option<Event>, ProcessError> {
         match incoming {
-            RawIncoming::Notification(raw) => {
-                let notification = Notification::new(&raw).map_err(|error| {
-                    ProcessError::CannotDeserializeNotification {
-                        method: raw.method,
-                        params: raw.params,
-                        error,
-                    }
-                })?;
-                Ok(Some(Event::Notification(notification)))
-            }
+            RawIncoming::Notification(raw) => match Notification::new(&raw) {
+                Ok(notification) => Ok(Some(Event::Notification(notification))),
+                // Typed tolerance (ISS-007, owner design ruling 2026-11-30, card
+                // t_702f40ed): a notification that still fails to parse is NOT
+                // swallowed into Notification::Unknown silently and must never tear
+                // down the connection — the socket stays up, the occurrence is logged
+                // LOUD (one warn line per shape, raw payload included — deliberately
+                // not just debug-level as in the superseded t_75e29f24 skip) and
+                // counted, so silent protocol drift cannot persist unnoticed.
+                Err(error) => {
+                    self.unparsed_notifications = self.unparsed_notifications.saturating_add(1);
+                    log::warn!(
+                        target: "electrum_streaming_client",
+                        "skipping unparsable server notification (method: '{}', payload: {}, error: {})",
+                        raw.method,
+                        raw.params,
+                        error
+                    );
+                    Ok(None)
+                }
+            },
             RawIncoming::Response(resp) => {
                 let pending_req = self
                     .pending
@@ -182,6 +208,12 @@ pub enum ProcessError {
     /// This may happen if the notification method is unknown or its parameters are malformed.
     /// The `method` and `params` are the raw JSON-RPC fields from the server, and `error` is the
     /// deserialization failure.
+    ///
+    /// NOTE (ISS-007): since the typed-tolerance fix this variant is no longer produced
+    /// by [`RequestTracker::handle_incoming`] — an unparsable notification is warn-logged
+    /// with its raw payload, counted via
+    /// [`RequestTracker::unparsed_notification_count`], and skipped so the connection
+    /// survives — but the variant is kept for API stability.
     CannotDeserializeNotification {
         method: CowStr,
         params: serde_json::Value,

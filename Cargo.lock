@@ -546,6 +546,7 @@ dependencies = [
  "bdk_testenv",
  "bitcoin",
  "futures",
+ "log",
  "serde",
  "serde_json",
  "tokio",
