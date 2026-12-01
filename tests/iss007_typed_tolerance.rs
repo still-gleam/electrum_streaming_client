@@ -123,8 +123,7 @@ fn scripthash_param_0_object_parses() {
 /// warn line carrying the raw payload must have been emitted.
 #[test]
 fn connection_survives_malformed_notification_with_loud_warn() {
-    let _log = test_logger(); // capture warn! records for this process
-    let captured = test_logger_captured();
+    let captured = test_logger(); // capture warn! records for this process
 
     let mut wire = String::new();
     wire.push_str(MALFORMED_LINE);
@@ -228,10 +227,6 @@ fn test_logger() -> &'static Mutex<Vec<String>> {
         log::set_max_level(log::LevelFilter::Debug);
     });
     captured
-}
-
-fn test_logger_captured() -> &'static Mutex<Vec<String>> {
-    test_logger()
 }
 
 struct CaptureLogger {

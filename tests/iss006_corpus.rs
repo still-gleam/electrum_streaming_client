@@ -117,9 +117,11 @@ fn arma_scripthash_seq_control_parses() {
     }
 }
 
-// ==== ARM B — TARGET behavior spec, ignored until the implementation card lands ====
-// Owner rejected skip-as-Unknown; final semantics pending the design ruling, so the
-// named-object expectations below are encoded but not yet asserted in CI.
+// ==== ARM B — TARGET behavior spec, landed by the ISS-007 typed-tolerance fix ====
+// Owner design ruling 2026-11-30 (card t_702f40ed): skip-as-Unknown was rejected;
+// named-object frames (incl. missing-or-null status) parse into ScriptHashNotification,
+// and a still-unparsable notification is skipped LOUDLY (warn + counter) with the
+// connection surviving. All assertions below are active in CI.
 
 #[test]
 fn armb_scripthash_named_object_parses_after_fix() {

@@ -162,7 +162,7 @@ impl RequestTracker {
                 // t_702f40ed): a notification that still fails to parse is NOT
                 // swallowed into Notification::Unknown silently and must never tear
                 // down the connection — the socket stays up, the occurrence is logged
-                // LOUD (one warn line per shape, raw payload included — deliberately
+                // LOUD (one warn line per occurrence, raw payload included — deliberately
                 // not just debug-level as in the superseded t_75e29f24 skip) and
                 // counted, so silent protocol drift cannot persist unnoticed.
                 Err(error) => {
