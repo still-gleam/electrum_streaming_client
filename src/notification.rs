@@ -81,6 +81,7 @@ pub type UnknownNotification = RawNotification;
 /// - standard Electrum: a one-element sequence `[{"hex":..., "height":N}]`
 /// - Frigate 1.4.1: an object `{"header": {"hex":..., "height":N}}`
 /// - legacy object: `{"param_0": {"hex":..., "height":N}}`
+///
 /// All three must deserialize; an unparseable shape must NOT kill the connection
 /// (see also: notification parse errors are isolated in the IO loop).
 #[derive(Debug, Clone)]

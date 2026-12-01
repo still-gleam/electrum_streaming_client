@@ -141,16 +141,26 @@ impl RequestTracker {
         incoming: RawIncoming,
     ) -> Result<Option<Event>, ProcessError> {
         match incoming {
-            RawIncoming::Notification(raw) => {
-                let notification = Notification::new(&raw).map_err(|error| {
-                    ProcessError::CannotDeserializeNotification {
-                        method: raw.method,
-                        params: raw.params,
-                        error,
-                    }
-                })?;
-                Ok(Some(Event::Notification(notification)))
-            }
+            RawIncoming::Notification(raw) => match Notification::new(&raw) {
+                Ok(notification) => Ok(Some(Event::Notification(notification))),
+                // A single malformed notification must never tear down the connection
+                // (ISS-006 escape class, t_75e29f24): log the payload and skip it —
+                // recovery must not be the delivery mechanism.
+                Err(error) => {
+                    log::warn!(
+                        target: "electrum_streaming_client",
+                        "skipping malformed server notification (method: '{}', error: {})",
+                        raw.method,
+                        error
+                    );
+                    log::debug!(
+                        target: "electrum_streaming_client",
+                        "malformed notification params: {}",
+                        raw.params
+                    );
+                    Ok(None)
+                }
+            },
             RawIncoming::Response(resp) => {
                 let pending_req = self
                     .pending
@@ -182,6 +192,10 @@ pub enum ProcessError {
     /// This may happen if the notification method is unknown or its parameters are malformed.
     /// The `method` and `params` are the raw JSON-RPC fields from the server, and `error` is the
     /// deserialization failure.
+    ///
+    /// NOTE (t_75e29f24): since the malformed-notification fix, this variant is no longer
+    /// produced by [`RequestTracker::handle_incoming`] — a malformed notification is logged
+    /// and skipped so the connection survives — but the variant is kept for API stability.
     CannotDeserializeNotification {
         method: CowStr,
         params: serde_json::Value,
